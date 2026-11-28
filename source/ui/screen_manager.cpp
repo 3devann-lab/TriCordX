@@ -744,8 +744,9 @@ void ScreenManager::showToast(const std::string &message) {
 
 bool ScreenManager::isMenuHidden() const {
 	auto &client = Discord::DiscordClient::getInstance();
-	bool isConnecting = (client.getState() == Discord::ConnectionState::CONNECTING ||
-	                     client.getState() == Discord::ConnectionState::AUTHENTICATING);
+	const Discord::ConnectionState s = client.getState();
+	bool isConnecting = s == Discord::ConnectionState::CONNECTING || s == Discord::ConnectionState::CONNECTED_WS ||
+	                    s == Discord::ConnectionState::IDENTIFYING || s == Discord::ConnectionState::AUTHENTICATING;
 
 	return (currentType == ScreenType::LOGIN) || (currentType == ScreenType::DISCLAIMER) ||
 	       (currentType == ScreenType::ADD_ACCOUNT && isConnecting) || (currentScreen && currentScreen->hidesMenu());

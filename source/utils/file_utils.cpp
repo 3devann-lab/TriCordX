@@ -45,24 +45,23 @@ std::vector<unsigned char> readFileBinary(const std::string &path) {
 	return buffer;
 }
 
-bool writeFile(const std::string &path, const std::vector<unsigned char> &data) {
+static bool writeBytes(const std::string &path, const void *data, size_t size) {
 	FILE *fp = fopen(path.c_str(), "wb");
 	if (!fp) {
 		return false;
 	}
-	fwrite(data.data(), 1, data.size(), fp);
-	fclose(fp);
-	return true;
+	bool ok = size == 0 || fwrite(data, 1, size, fp) == size;
+	ok = (fclose(fp) == 0) && ok;
+	return ok;
 }
 
+bool writeFile(const std::string &path, const std::vector<unsigned char> &data) {
+	return writeBytes(path, data.data(), data.size());
+}
+
+// Binary-safe: PNGs, Ogg files and the like are full of zero bytes, which fputs stopped at.
 bool writeFile(const std::string &path, const std::string &data) {
-	FILE *fp = fopen(path.c_str(), "w");
-	if (!fp) {
-		return false;
-	}
-	fputs(data.c_str(), fp);
-	fclose(fp);
-	return true;
+	return writeBytes(path, data.data(), data.size());
 }
 
 bool exists(const std::string &path) {

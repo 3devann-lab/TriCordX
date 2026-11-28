@@ -1,5 +1,6 @@
 #include "ui/settings_screen.h"
 #include "utils/system_utils.h"
+#include "utils/video_decoder.h"
 #include "network/dns.h"
 #include "core/system_status.h"
 #include "network/media_cache.h"
@@ -245,7 +246,8 @@ void SettingsScreen::onEnter() {
 		Core::SystemStatus::applySettings();
 	}));
 
-	if (Utils::System::isNew3DS()) {
+	// Hidden: hardware decoding is off (see VideoDecoder::hardwareAvailable).
+	if (Media::VideoDecoder::hardwareAvailable()) {
 		SettingItem hardwareVideo;
 		hardwareVideo.label = TR("settings.hardware_video");
 		hardwareVideo.description = TR("settings.desc.hardware_video");

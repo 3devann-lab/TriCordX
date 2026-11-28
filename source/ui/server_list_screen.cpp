@@ -440,8 +440,10 @@ static const int MENU_OPEN_THREADS = INT_MIN + 5;
 static const int MENU_EDIT_CHANNEL = INT_MIN + 6;
 static const int MENU_EDIT_MODE = INT_MIN + 7;
 static const int MENU_ORGANIZE = INT_MIN + 8;
+static const int MENU_LEAVE = INT_MIN + 9;
+static const int MENU_LEAVE_CONFIRM = INT_MIN + 10;
 
-static bool opensSubmenu(int tw) { return tw == MENU_OPEN_DURATION || tw == MENU_OPEN_LEVELS; }
+static bool opensSubmenu(int tw) { return tw == MENU_OPEN_DURATION || tw == MENU_OPEN_LEVELS || tw == MENU_LEAVE; }
 
 void ServerListScreen::buildTopLevelMenu(bool currentlyMuted, bool hasUnread) {
 	muteMenuOptions.clear();
@@ -477,6 +479,13 @@ void ServerListScreen::buildTopLevelMenu(bool currentlyMuted, bool hasUnread) {
 	if (!muteMenuIsChannel) {
 		muteMenuOptions.push_back(TR("server.menu.organize"));
 		muteMenuTimeWindows.push_back(MENU_ORGANIZE);
+		// The owner has to transfer or delete the server instead.
+		Discord::DiscordClient &dc = Discord::DiscordClient::getInstance();
+		const Discord::Guild *g = dc.getGuildPtr(muteMenuTargetId);
+		if (g && g->ownerId != dc.getCurrentUser().id) {
+			muteMenuOptions.push_back(TR("server.menu.leave"));
+			muteMenuTimeWindows.push_back(MENU_LEAVE);
+		}
 	}
 	if (hasUnread) {
 		muteMenuOptions.push_back(TR("server.menu.mark_read"));
@@ -507,6 +516,27 @@ void ServerListScreen::buildDurationMenu() {
 		muteMenuOptions.push_back(TR(d.key));
 		muteMenuTimeWindows.push_back(d.minutes);
 	}
+	muteMenuOptions.push_back(TR("server.mute.back"));
+	muteMenuTimeWindows.push_back(INT_MIN);
+
+	const float PAD_L = 10.0f, PAD_R = 12.0f;
+	muteMenuW1 = 90.0f;
+	for (const auto &opt : muteMenuOptions) {
+		float need = PAD_L + measureRichText(opt, 0.48f, 0.48f) + PAD_R;
+		if (need > muteMenuW1) {
+			muteMenuW1 = need;
+		}
+	}
+	muteMenuW1 = std::min(muteMenuW1, 400.0f - (muteMenuAnchorX + muteMenuW0 + 3.0f) - 4.0f);
+	muteMenuIsLevelSubmenu = false;
+}
+
+void ServerListScreen::buildLeaveMenu() {
+	muteMenuOptions.clear();
+	muteMenuTimeWindows.clear();
+	const Discord::Guild *g = Discord::DiscordClient::getInstance().getGuildPtr(muteMenuTargetId);
+	muteMenuOptions.push_back(Core::I18n::format(TR("server.leave_confirm"), g ? g->name : ""));
+	muteMenuTimeWindows.push_back(MENU_LEAVE_CONFIRM);
 	muteMenuOptions.push_back(TR("server.mute.back"));
 	muteMenuTimeWindows.push_back(INT_MIN);
 
@@ -1042,6 +1072,9 @@ void ServerListScreen::update() {
 		}
 	}
 	bool guildDataChanged = client.consumeGuildDataDirty();
+	if (int left = leaveResult->exchange(0)) {
+		sm.showToast(TR(left == 1 ? "server.left" : "server.leave_failed"));
+	}
 	// Folders saved here or changed on another device.
 	if (client.consumeFoldersDirty() && state == State::SELECTING_SERVER) {
 		std::string keepId =
@@ -1210,6 +1243,8 @@ void ServerListScreen::update() {
 				} else if (opensSubmenu(tw)) {
 					if (tw == MENU_OPEN_DURATION) {
 						buildDurationMenu();
+					} else if (tw == MENU_LEAVE) {
+						buildLeaveMenu();
 					} else {
 						buildLevelMenu();
 					}
@@ -1253,6 +1288,13 @@ void ServerListScreen::update() {
 				}
 			} else if (tw == INT_MIN) {
 				restoreTopLevelMenu();
+			} else if (tw == MENU_LEAVE_CONFIRM) {
+				isMuteMenuOpen = false;
+				std::shared_ptr<std::atomic<int>> result = leaveResult;
+				Discord::DiscordClient::getInstance().leaveGuild(muteMenuTargetId, [result](bool ok, const std::string &) {
+					result->store(ok ? 1 : 2);
+					Utils::requestRedraw();
+				});
 			} else if (muteMenuIsLevelSubmenu) {
 				isMuteMenuOpen = false;
 				if (muteMenuIsChannel) {

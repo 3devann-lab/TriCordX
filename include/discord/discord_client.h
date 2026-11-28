@@ -210,6 +210,9 @@ class DiscordClient {
 	// Entries without an id are servers outside any folder.
 	void saveGuildFolders(const std::vector<GuildFolder> &list, ActionCallback cb);
 	void applyGuildFolders(std::vector<GuildFolder> list);
+	// Leaves a server; on success it disappears from the server list.
+	void leaveGuild(const std::string &guildId, ActionCallback cb);
+	void removeGuildLocally(const std::string &guildId);
 	const std::vector<Channel> &getPrivateChannels() { return privateChannels; }
 	const std::map<std::string, ReadState> &getReadStates() const { return readStates; }
 	const std::map<std::string, GuildNotificationSettings> &getNotificationSettings() const {
@@ -500,6 +503,7 @@ class DiscordClient {
 	std::map<std::string, GuildNotificationSettings> notificationSettings;
 
 	std::string token;
+	void setLoginProgress(ConnectionState step, const std::string &message);
 	std::atomic<ConnectionState> state;
 
 	std::atomic<int> heartbeatInterval;

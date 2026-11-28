@@ -1,6 +1,8 @@
 #include "core/updater.h"
 #include "core/config.h"
 #include "core/log.h"
+#include "discord/voice_client.h"
+#include "discord/discord_client.h"
 #include "network/network_manager.h"
 #include "utils/file_utils.h"
 #include "utils/message_utils.h"
@@ -300,6 +302,54 @@ void checkAsync() {
 	    githubHeaders());
 }
 
+namespace {
+
+std::atomic<bool> disconnectedForUpdate{false};
+std::string savedToken;
+
+// The download gets the whole connection, and the install the CPU, with Discord and any
+// voice call closed. A failure reconnects.
+void reconnectAfterFailure() {
+	if (disconnectedForUpdate.exchange(false) && !savedToken.empty()) {
+		Logger::log("[Updater] Reconnecting to Discord");
+		Discord::DiscordClient::getInstance().connect(savedToken);
+	}
+}
+
+void downloadThread(void *) {
+	Discord::VoiceClient::getInstance().disconnect();
+	savedToken = Config::getInstance().getToken();
+	Discord::DiscordClient::getInstance().disconnect();
+	disconnectedForUpdate.store(true);
+	Logger::log("[Updater] Disconnected from Discord for the update");
+
+	const std::string path = updatePath();
+	Utils::File::ensureDirectory(Utils::File::parentDirectory(path));
+	std::string url = "https://raw.githubusercontent.com/" + repository() + "/" + BRANCH + "/TriCord.cia";
+	Network::downloadFile(url, path, progress, [](bool success, long statusCode, const std::string &error) {
+		if (!success) {
+			Logger::log("[Updater] Download failed: %ld %s", statusCode, error.c_str());
+			setState(State::FAILED, "download");
+			reconnectAfterFailure();
+			return;
+		}
+		setState(State::INSTALLING);
+		if (installer.joinable()) {
+			installer.join();
+		}
+		installer.start(
+		    [] {
+			    installWorker();
+			    if (status().state == State::FAILED) {
+				    reconnectAfterFailure();
+			    }
+		    },
+		    1, 32 * 1024);
+	});
+}
+
+} // namespace
+
 void installAsync() {
 	{
 		std::lock_guard<std::mutex> lock(mutex);
@@ -311,21 +361,12 @@ void installAsync() {
 		progress = std::make_shared<Network::TransferProgress>();
 	}
 	Utils::requestRedraw();
-	const std::string path = updatePath();
-	Utils::File::ensureDirectory(Utils::File::parentDirectory(path));
-	std::string url = "https://raw.githubusercontent.com/" + repository() + "/" + BRANCH + "/TriCord.cia";
-	Network::downloadFile(url, path, progress, [](bool success, long statusCode, const std::string &error) {
-		if (!success) {
-			Logger::log("[Updater] Download failed: %ld %s", statusCode, error.c_str());
-			setState(State::FAILED, "download");
-			return;
-		}
-		setState(State::INSTALLING);
-		if (installer.joinable()) {
-			installer.join();
-		}
-		installer.start(installWorker, 1, 32 * 1024);
-	});
+	// Disconnecting waits for the network thread, so it happens off the UI thread.
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	if (!threadCreate(downloadThread, nullptr, 32 * 1024, std::min(0x3F, (int)priority + 1), -2, true)) {
+		setState(State::FAILED, "download");
+	}
 }
 
 } // namespace Updater

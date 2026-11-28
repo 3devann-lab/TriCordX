@@ -625,12 +625,12 @@
     "updater.check_again": "Check again",
     "updater.downloading": "Downloading TriCord.cia...",
     "updater.installing": "Installing... don't turn off the system.",
-    "updater.keep_open": "Keep TriCord open until this finishes.",
+    "updater.keep_open": "Discord is disconnected so this goes faster. Keep TriCord open.",
     "updater.installed": "Installed! Close TriCord and open it again from the HOME Menu to use the new version.",
     "updater.close_app": "Close TriCord",
     "updater.error.check": "Couldn't reach GitHub to check for updates.",
     "updater.error.rate": "GitHub is limiting requests right now. Try again in a while.",
-    "updater.error.download": "The download failed. Check your connection and try again.",
+    "updater.error.download": "The download failed. TriCord has reconnected to Discord; check your connection and try again.",
     "updater.error.corrupt": "The download wasn't a valid CIA file.",
     "updater.error.install": "The system couldn't install the update. You can install TriCord.cia from the SD card (sdmc:/3ds/TriCord/update) with FBI instead.",
     "updater.toast": "A TriCord update is available: Settings > Check for Updates",
@@ -657,5 +657,9 @@
     "organize.saved_to_account": "Saves to your account",
     "organize.confirm_leave": "Save your changes before leaving?",
     "organize.discard": "Leave without saving",
-    "organize.keep_editing": "Keep editing"
+    "organize.keep_editing": "Keep editing",
+    "server.menu.leave": "Leave Server",
+    "server.leave_confirm": "Leave {0}",
+    "server.left": "Left the server",
+    "server.leave_failed": "Couldn't leave the server"
 }

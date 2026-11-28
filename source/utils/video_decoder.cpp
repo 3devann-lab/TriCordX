@@ -1307,7 +1307,9 @@ struct VideoDecoder::Impl {
 
 bool VideoDecoder::available() { return true; }
 
-bool VideoDecoder::hardwareAvailable() { return Utils::System::isNew3DS(); }
+// The New 3DS hardware (MVD) path still crashes the console on real hardware, so it stays off
+// until it can be debugged on one; every video uses the software decoder.
+bool VideoDecoder::hardwareAvailable() { return false; }
 
 VideoDecoder::VideoDecoder() : impl(std::make_unique<Impl>()) {}
 

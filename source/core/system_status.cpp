@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <functional>
 #include <mutex>
 
 namespace Core {
@@ -46,6 +47,21 @@ std::string lastNewsTitle;
 
 aptHookCookie hookCookie;
 
+// mcu::HWC, gsp::Lcd and news allow only a few sessions, which the HOME Menu and Rosalina also
+// need; holding one open could leave them waiting forever (a frozen HOME button). Each use opens
+// the service, fails rather than waits if it is busy, and closes it again straight away.
+bool briefly(Result (*open)(), void (*close)(), const std::function<void()> &use) {
+	srvSetBlockingPolicy(true);
+	Result res = open();
+	srvSetBlockingPolicy(false);
+	if (R_FAILED(res)) {
+		return false;
+	}
+	use();
+	close();
+	return true;
+}
+
 // Two soft pulses of Discord blurple, then a pause, repeating until cleared.
 void writeLed(bool on) {
 	if (!mcuReady) {
@@ -66,7 +82,9 @@ void writeLed(bool on) {
 	} else {
 		pattern.loopDelay = 0xFF;
 	}
-	if (R_FAILED(MCUHWC_SetInfoLedPattern(&pattern))) {
+	bool ok = false;
+	briefly(mcuHwcInit, mcuHwcExit, [&] { ok = R_SUCCEEDED(MCUHWC_SetInfoLedPattern(&pattern)); });
+	if (!ok) {
 		Logger::log("[System] Could not set the notification light");
 	}
 }
@@ -75,11 +93,13 @@ void setBacklights(bool on) {
 	if (!lcdReady) {
 		return;
 	}
-	if (on) {
-		GSPLCD_PowerOnAllBacklights();
-	} else {
-		GSPLCD_PowerOffAllBacklights();
-	}
+	briefly(gspLcdInit, gspLcdExit, [on] {
+		if (on) {
+			GSPLCD_PowerOnAllBacklights();
+		} else {
+			GSPLCD_PowerOffAllBacklights();
+		}
+	});
 }
 
 void handleLid(bool closed) {
@@ -100,10 +120,12 @@ void handleLid(bool closed) {
 void pollPower() {
 	int percent = -1;
 	if (mcuReady) {
-		u8 level = 0;
-		if (R_SUCCEEDED(MCUHWC_GetBatteryLevel(&level))) {
-			percent = level > 100 ? 100 : level;
-		}
+		briefly(mcuHwcInit, mcuHwcExit, [&] {
+			u8 level = 0;
+			if (R_SUCCEEDED(MCUHWC_GetBatteryLevel(&level))) {
+				percent = level > 100 ? 100 : level;
+			}
+		});
 	}
 	if (percent < 0 && ptmuReady) {
 		u8 level = 0;
@@ -197,9 +219,14 @@ void connectServices(void *) {
 		}
 	};
 	connect("ptm:u", ptmuInit, ptmuReady);
-	connect("mcu::HWC", mcuHwcInit, mcuReady);
-	connect("gsp::Lcd", gspLcdInit, lcdReady);
-	connect("news:u", newsInit, newsReady);
+	// Opened only for each use (see briefly()); here just whether they exist.
+	auto available = [](const char *name, std::atomic<bool> &flag) {
+		bool registered = false;
+		flag.store(R_SUCCEEDED(srvIsServiceRegistered(&registered, name)) && registered);
+	};
+	available("mcu::HWC", mcuReady);
+	available("gsp::Lcd", lcdReady);
+	available("news:u", newsReady);
 	connect("ac:u", acInit, acReady);
 	srvSetBlockingPolicy(false);
 	Logger::log("[System] ptm=%d mcu=%d lcd=%d news=%d ac=%d", ptmuReady.load(), mcuReady.load(), lcdReady.load(),
@@ -235,15 +262,7 @@ void exit() {
 	if (acReady.exchange(false)) {
 		acExit();
 	}
-	if (newsReady.exchange(false)) {
-		newsExit();
-	}
-	if (lcdReady.exchange(false)) {
-		gspLcdExit();
-	}
-	if (mcuReady.exchange(false)) {
-		mcuHwcExit();
-	}
+	newsReady = lcdReady = mcuReady = false;
 	if (ptmuReady.exchange(false)) {
 		ptmuExit();
 	}
@@ -342,7 +361,11 @@ void notifyMessage(const std::string &title, const std::string &body) {
 	u16 body16[257];
 	size_t titleLen = toUtf16(title, title16, 32);
 	size_t bodyLen = toUtf16(body, body16, 256);
-	if (R_FAILED(NEWS_AddNotification(title16, titleLen, body16, bodyLen, nullptr, 0, false))) {
+	bool posted = false;
+	briefly(newsInit, newsExit, [&] {
+		posted = R_SUCCEEDED(NEWS_AddNotification(title16, titleLen, body16, bodyLen, nullptr, 0, false));
+	});
+	if (!posted) {
 		Logger::log("[System] Could not post a HOME Menu notification");
 	}
 }
