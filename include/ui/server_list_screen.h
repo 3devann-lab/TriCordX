@@ -1,6 +1,8 @@
 #ifndef SERVER_LIST_SCREEN_H
 #define SERVER_LIST_SCREEN_H
 
+#include <atomic>
+#include <memory>
 #include "discord/types.h"
 #include "screen_manager.h"
 #include "ui/channel_editor.h"
@@ -144,6 +146,8 @@ class ServerListScreen : public Screen {
 	void buildTopLevelMenu(bool currentlyMuted, bool hasUnread = false);
 	void buildDurationMenu();
 	void buildLevelMenu();
+	void buildLeaveMenu();
+	std::shared_ptr<std::atomic<int>> leaveResult = std::make_shared<std::atomic<int>>(0);
 	void restoreTopLevelMenu();
 	void openMuteMenu(const std::string &guildId);
 	void openChannelMuteMenu(const std::string &channelId, int channelType);

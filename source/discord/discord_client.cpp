@@ -354,7 +354,7 @@ void DiscordClient::runNetworkThread(const std::string &token) {
 			continue;
 		}
 
-		setStatus(Core::I18n::getInstance().get("login.status.waiting_hello"));
+		setLoginProgress(ConnectionState::CONNECTED_WS, Core::I18n::getInstance().get("login.status.waiting_hello"));
 		{
 			std::lock_guard<std::recursive_mutex> lock(clientMutex);
 			isConnecting = false;
@@ -824,6 +824,15 @@ void DiscordClient::setState(ConnectionState newState, const std::string &messag
 	Logger::log("[Gateway] State: %d, Msg: %s", (int)newState, message.c_str());
 }
 
+// Steps of the first login, for the loading screen. A reconnect keeps READY, as the rest of the app expects.
+void DiscordClient::setLoginProgress(ConnectionState step, const std::string &message) {
+	if (state.load() == ConnectionState::READY) {
+		setStatus(message);
+	} else {
+		setState(step, message);
+	}
+}
+
 void DiscordClient::setStatus(const std::string &message) {
 	{
 		std::lock_guard<std::mutex> lock(statusMutex);
@@ -928,6 +937,8 @@ void DiscordClient::processStreamedMessage(Network::JsonInputStream &stream, con
 		} else if (key != "d") {
 			parsed = p.skipValue();
 		} else if (event == "READY") {
+			// Discord is sending the account's data: step 3, with the bar following the guilds.
+			setLoginProgress(ConnectionState::AUTHENTICATING, getStatusMessage());
 			ready = std::make_unique<ReadyData>();
 			parsed = parseReady(p, *ready, voiceStates);
 		} else if (event == "GUILD_CREATE") {
@@ -1027,7 +1038,7 @@ void DiscordClient::handleHello(const rapidjson::Document &doc) {
 			waitingForHeartbeatAck = false;
 			heartbeatInterval = interval;
 			sendHeartbeat();
-			setStatus(Core::I18n::getInstance().get("login.status.authenticating"));
+			setLoginProgress(ConnectionState::IDENTIFYING, Core::I18n::getInstance().get("login.status.authenticating"));
 
 			bool resume;
 			{
@@ -1207,6 +1218,12 @@ void DiscordClient::handleDispatch(const rapidjson::Document &doc) {
 				}
 			}
 			Utils::requestRedraw();
+		}
+	} else if (t == "GUILD_DELETE") {
+		// Left or removed (an outage sends "unavailable" instead, and the server comes back).
+		bool unavailable = d.HasMember("unavailable") && d["unavailable"].IsBool() && d["unavailable"].GetBool();
+		if (!unavailable && d.HasMember("id") && d["id"].IsString()) {
+			removeGuildLocally(d["id"].GetString());
 		}
 	} else if (t == "USER_SETTINGS_PROTO_UPDATE") {
 		// Folders changed on another device (or echoed back after saving here).
@@ -4077,6 +4094,44 @@ bool parseGuildFoldersProto(const uint8_t *data, size_t size, std::vector<GuildF
 		return true;
 	}
 	return false;
+}
+
+void DiscordClient::removeGuildLocally(const std::string &guildId) {
+	{
+		std::lock_guard<std::recursive_mutex> lock(clientMutex);
+		guilds.erase(std::remove_if(guilds.begin(), guilds.end(), [&](const Guild &g) { return g.id == guildId; }),
+		             guilds.end());
+		for (auto &folder : folders) {
+			folder.guildIds.erase(std::remove(folder.guildIds.begin(), folder.guildIds.end(), guildId),
+			                      folder.guildIds.end());
+		}
+		folders.erase(std::remove_if(folders.begin(), folders.end(),
+		                             [](const GuildFolder &f) { return f.guildIds.empty(); }),
+		              folders.end());
+		memberLists.erase(guildId);
+		channelToGuildCache.clear();
+	}
+	guildDataDirty.store(true);
+	foldersDirty.store(true);
+	Utils::requestRedraw();
+}
+
+void DiscordClient::leaveGuild(const std::string &guildId, ActionCallback cb) {
+	Network::NetworkManager::getInstance().enqueue(
+	    "https://discord.com/api/v9/users/@me/guilds/" + guildId, "DELETE", "{\"lurking\":false}",
+	    Network::RequestPriority::INTERACTIVE,
+	    [this, guildId, cb](Network::HttpResponse &resp) {
+		    bool ok = resp.statusCode == 204 || resp.statusCode == 200;
+		    if (ok) {
+			    removeGuildLocally(guildId);
+		    } else {
+			    Logger::log("[Guild] Leave failed: %ld %s", resp.statusCode, resp.body.substr(0, 200).c_str());
+		    }
+		    if (cb) {
+			    cb(ok, "");
+		    }
+	    },
+	    {{"Authorization", token}, {"Content-Type", "application/json"}});
 }
 
 void DiscordClient::applyGuildFolders(std::vector<GuildFolder> list) {
