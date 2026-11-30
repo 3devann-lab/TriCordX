@@ -1,4 +1,5 @@
 #include "ui/message_screen.h"
+#include "ui/keyboard.h"
 #include "core/config.h"
 #include "core/i18n.h"
 #include "discord/avatar_cache.h"
@@ -3711,27 +3712,15 @@ void MessageScreen::openKeyboard() {
 MessageScreen::KeyboardResult MessageScreen::runKeyboard(const std::string &hint, const std::string &initialText,
                                                          bool multiline, int maxLength,
                                                          const std::string &confirmLabel) {
-	SwkbdState swkbd;
-	char mybuf[2000];
-	mybuf[0] = '\0';
-	swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, maxLength);
-	u32 features =
-	    SWKBD_PREDICTIVE_INPUT | SWKBD_DARKEN_TOP_SCREEN | SWKBD_ALLOW_HOME | SWKBD_ALLOW_RESET | SWKBD_ALLOW_POWER;
-	if (multiline) {
-		features |= SWKBD_MULTILINE;
-	}
-	swkbdSetFeatures(&swkbd, features);
-
-	if (!initialText.empty()) {
-		swkbdSetInitialText(&swkbd, initialText.c_str());
-	}
-	swkbdSetHintText(&swkbd, hint.c_str());
-	swkbdSetButton(&swkbd, SWKBD_BUTTON_LEFT, TR("common.cancel").c_str(), true);
-	const std::string rightLabel = confirmLabel.empty() ? TR("common.send") : confirmLabel;
-	swkbdSetButton(&swkbd, SWKBD_BUTTON_RIGHT, rightLabel.c_str(), true);
-
-	SwkbdButton button = swkbdInputText(&swkbd, mybuf, sizeof(mybuf));
-	std::string content = mybuf;
+	KeyboardOptions options;
+	options.hint = hint;
+	options.initialText = initialText;
+	options.multiline = multiline;
+	options.maxLength = maxLength > 0 ? maxLength : 2000;
+	options.confirmLabel = confirmLabel.empty() ? TR("common.send") : confirmLabel;
+	UI::KeyboardResult typed = showKeyboard(options);
+	SwkbdButton button = typed.confirmed ? SWKBD_BUTTON_RIGHT : SWKBD_BUTTON_LEFT;
+	std::string content = typed.text;
 
 	if (!content.empty()) {
 		size_t first = content.find_first_not_of(" \n\r\t");

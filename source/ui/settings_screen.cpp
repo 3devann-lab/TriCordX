@@ -1,4 +1,5 @@
 #include "ui/settings_screen.h"
+#include "ui/keyboard.h"
 #include "utils/system_utils.h"
 #include "utils/video_decoder.h"
 #include "network/dns.h"
@@ -237,6 +238,8 @@ void SettingsScreen::onEnter() {
 	allItems.push_back(notificationSound);
 
 	Config &cfg = Config::getInstance();
+	allItems.push_back(makeToggle("system_keyboard", cfg.isSystemKeyboardEnabled(),
+	                              [](bool on) { Config::getInstance().setSystemKeyboardEnabled(on); }));
 	allItems.push_back(makeToggle("notify_led", cfg.isNotifyLedEnabled(),
 	                              [](bool on) { Config::getInstance().setNotifyLedEnabled(on); }));
 	allItems.push_back(makeToggle("home_notifications", cfg.isHomeNotificationsEnabled(),
@@ -449,14 +452,13 @@ void SettingsScreen::update() {
 	}
 
 	if (kDown & KEY_Y) {
-		SwkbdState swkbd;
-		swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 1, -1);
-		swkbdSetFeatures(&swkbd, SWKBD_PREDICTIVE_INPUT | SWKBD_DARKEN_TOP_SCREEN);
-		swkbdSetHintText(&swkbd, "Search Settings");
-		char resultText[256] = {0};
-		SwkbdButton button = swkbdInputText(&swkbd, resultText, sizeof(resultText));
-		if (button == SWKBD_BUTTON_CONFIRM) {
-			std::string query(resultText);
+		KeyboardOptions options;
+		options.hint = TR("settings.search_hint");
+		options.maxLength = 100;
+		options.confirmLabel = TR("common.search");
+		KeyboardResult typed = showKeyboard(options);
+		if (typed.confirmed) {
+			std::string query(typed.text);
 			if (query == "devmode" && !isDeveloperMode) {
 				isDeveloperMode = true;
 				searchQuery = "";

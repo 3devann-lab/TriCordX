@@ -173,6 +173,9 @@ class Config {
 	// Look for a newer TriCord.cia on startup.
 	bool isUpdateCheckEnabled() const { return updateCheck; }
 	void setUpdateCheckEnabled(bool enabled);
+	// The 3DS system keyboard instead of TriCord's own.
+	bool isSystemKeyboardEnabled() const { return systemKeyboard; }
+	void setSystemKeyboardEnabled(bool enabled);
 	int getUserVolume(const std::string &userId) const;
 	void setUserVolume(const std::string &userId, int volumePercent);
 
@@ -202,6 +205,7 @@ class Config {
 	int videoVolume = 100;
 	bool debugShortcuts = true;
 	bool googleDns = false;
+	bool systemKeyboard = false;
 	bool statusBar = true;
 	bool notifyLed = true;
 	bool homeNotifications = true;
