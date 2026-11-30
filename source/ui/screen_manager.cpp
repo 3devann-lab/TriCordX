@@ -558,6 +558,23 @@ void ScreenManager::render() {
 	C3D_FrameEnd(0);
 }
 
+void ScreenManager::renderModal(const std::function<void()> &top, const std::function<void()> &bottom) {
+	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+	if (textBuf) {
+		C2D_TextBufClear(textBuf);
+	}
+	if (layoutTextBuf) {
+		C2D_TextBufClear(layoutTextBuf);
+	}
+	C2D_TargetClear(topTarget, colorBackground());
+	C2D_SceneBegin(topTarget);
+	top();
+	C2D_TargetClear(bottomTarget, colorBackground());
+	C2D_SceneBegin(bottomTarget);
+	bottom();
+	C3D_FrameEnd(0);
+}
+
 void ScreenManager::toggleDebugOverlay() {
 	debugOverlayEnabled = !debugOverlayEnabled;
 	debugScrollOffset = 0.0f;

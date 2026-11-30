@@ -276,6 +276,9 @@ void Config::loadSettings() {
 			if (doc.HasMember("google_dns") && doc["google_dns"].IsBool()) {
 				googleDns = doc["google_dns"].GetBool();
 			}
+			if (doc.HasMember("system_keyboard") && doc["system_keyboard"].IsBool()) {
+				systemKeyboard = doc["system_keyboard"].GetBool();
+			}
 			if (doc.HasMember("status_bar") && doc["status_bar"].IsBool()) {
 				statusBar = doc["status_bar"].GetBool();
 			}
@@ -357,6 +360,8 @@ void Config::saveSettings() {
 	writer.Bool(debugShortcuts);
 	writer.Key("google_dns");
 	writer.Bool(googleDns);
+	writer.Key("system_keyboard");
+	writer.Bool(systemKeyboard);
 	writer.Key("status_bar");
 	writer.Bool(statusBar);
 	writer.Key("notify_led");
@@ -410,6 +415,12 @@ void Config::setHardwareVideoEnabled(bool enabled) {
 void Config::setDebugShortcutsEnabled(bool enabled) {
 	std::lock_guard<std::recursive_mutex> lock(mutex);
 	debugShortcuts = enabled;
+	saveSettings();
+}
+
+void Config::setSystemKeyboardEnabled(bool enabled) {
+	std::lock_guard<std::recursive_mutex> lock(mutex);
+	systemKeyboard = enabled;
 	saveSettings();
 }
 

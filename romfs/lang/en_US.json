@@ -661,5 +661,17 @@
     "server.menu.leave": "Leave Server",
     "server.leave_confirm": "Leave {0}",
     "server.left": "Left the server",
-    "server.leave_failed": "Couldn't leave the server"
+    "server.leave_failed": "Couldn't leave the server",
+    "keyboard.title": "Type",
+    "keyboard.placeholder": "Start typing...",
+    "keyboard.space": "space",
+    "keyboard.newline": "new line",
+    "keyboard.caps": "CAPS",
+    "keyboard.delete": "Delete",
+    "keyboard.shift": "Shift",
+    "keyboard.symbols": "Symbols",
+    "keyboard.move": "Move cursor",
+    "settings.system_keyboard": "Use 3DS System Keyboard",
+    "settings.desc.system_keyboard": "Type with the 3DS's own keyboard (with word suggestions) instead of TriCord's keyboard.",
+    "settings.search_hint": "Search settings"
 }

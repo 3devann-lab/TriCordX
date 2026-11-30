@@ -4,6 +4,7 @@
 #include "ui/hamburger_menu.h"
 #include "ui/incoming_call.h"
 #include <citro2d.h>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -65,6 +66,8 @@ class ScreenManager {
 	bool shouldRender();
 	void render();
 	void showToast(const std::string &message);
+	// One frame drawn by a blocking UI (the keyboard) that runs its own loop.
+	void renderModal(const std::function<void()> &top, const std::function<void()> &bottom);
 
 	bool shouldCloseApplication() const { return appExitRequested; }
 	void requestAppExit() { appExitRequested = true; }

@@ -1,4 +1,5 @@
 #include "ui/overlay.h"
+#include "ui/keyboard.h"
 #include "core/i18n.h"
 #include "ui/screen_manager.h"
 #include <algorithm>
@@ -9,27 +10,17 @@ namespace UI {
 
 KeyboardInput runKeyboard(const std::string &hint, const std::string &initialText, bool multiline, int maxLength,
                           const std::string &confirmLabel) {
-	SwkbdState swkbd;
-	char buffer[2000];
-	buffer[0] = '\0';
-	swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, maxLength);
-	u32 features =
-	    SWKBD_PREDICTIVE_INPUT | SWKBD_DARKEN_TOP_SCREEN | SWKBD_ALLOW_HOME | SWKBD_ALLOW_RESET | SWKBD_ALLOW_POWER;
-	if (multiline) {
-		features |= SWKBD_MULTILINE;
-	}
-	swkbdSetFeatures(&swkbd, features);
-	if (!initialText.empty()) {
-		swkbdSetInitialText(&swkbd, initialText.c_str());
-	}
-	swkbdSetHintText(&swkbd, hint.c_str());
-	swkbdSetButton(&swkbd, SWKBD_BUTTON_LEFT, TR("common.cancel").c_str(), true);
-	const std::string rightLabel = confirmLabel.empty() ? TR("common.ok") : confirmLabel;
-	swkbdSetButton(&swkbd, SWKBD_BUTTON_RIGHT, rightLabel.c_str(), true);
+	KeyboardOptions options;
+	options.hint = hint;
+	options.initialText = initialText;
+	options.multiline = multiline;
+	options.maxLength = maxLength;
+	options.confirmLabel = confirmLabel;
+	KeyboardResult typed = showKeyboard(options);
 
 	KeyboardInput result;
-	result.confirmed = swkbdInputText(&swkbd, buffer, sizeof(buffer)) == SWKBD_BUTTON_RIGHT;
-	std::string text = buffer;
+	result.confirmed = typed.confirmed;
+	std::string text = typed.text;
 	const size_t first = text.find_first_not_of(" \n\r\t");
 	if (first == std::string::npos) {
 		text.clear();
