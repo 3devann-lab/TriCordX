@@ -279,6 +279,12 @@ void Config::loadSettings() {
 			if (doc.HasMember("system_keyboard") && doc["system_keyboard"].IsBool()) {
 				systemKeyboard = doc["system_keyboard"].GetBool();
 			}
+			if (doc.HasMember("autocorrect") && doc["autocorrect"].IsBool()) {
+				autocorrect = doc["autocorrect"].GetBool();
+			}
+			if (doc.HasMember("grammar_fix") && doc["grammar_fix"].IsBool()) {
+				grammarFix = doc["grammar_fix"].GetBool();
+			}
 			if (doc.HasMember("status_bar") && doc["status_bar"].IsBool()) {
 				statusBar = doc["status_bar"].GetBool();
 			}
@@ -362,6 +368,10 @@ void Config::saveSettings() {
 	writer.Bool(googleDns);
 	writer.Key("system_keyboard");
 	writer.Bool(systemKeyboard);
+	writer.Key("autocorrect");
+	writer.Bool(autocorrect);
+	writer.Key("grammar_fix");
+	writer.Bool(grammarFix);
 	writer.Key("status_bar");
 	writer.Bool(statusBar);
 	writer.Key("notify_led");
@@ -415,6 +425,18 @@ void Config::setHardwareVideoEnabled(bool enabled) {
 void Config::setDebugShortcutsEnabled(bool enabled) {
 	std::lock_guard<std::recursive_mutex> lock(mutex);
 	debugShortcuts = enabled;
+	saveSettings();
+}
+
+void Config::setAutocorrectEnabled(bool enabled) {
+	std::lock_guard<std::recursive_mutex> lock(mutex);
+	autocorrect = enabled;
+	saveSettings();
+}
+
+void Config::setGrammarFixEnabled(bool enabled) {
+	std::lock_guard<std::recursive_mutex> lock(mutex);
+	grammarFix = enabled;
 	saveSettings();
 }
 

@@ -3,6 +3,10 @@
 #include "core/i18n.h"
 #include "ui/screen_manager.h"
 #include "utils/redraw.h"
+#include "utils/spellcheck.h"
+#include "utils/file_utils.h"
+#include <atomic>
+#include <cstring>
 #include "utils/utf8_utils.h"
 #include <3ds.h>
 #include <algorithm>
@@ -114,8 +118,7 @@ const float HEADER_H = 30.0f;
 const float MARGIN = 4.0f;
 const float GAP = 4.0f;
 
-void placeKeys(std::vector<Row> &rows) {
-	const float top = HEADER_H + 6.0f;
+void placeKeys(std::vector<Row> &rows, float top) {
 	const float rowH = (240.0f - top - MARGIN - GAP * (rows.size() - 1)) / rows.size();
 	for (size_t r = 0; r < rows.size(); r++) {
 		float units = 0;
@@ -177,12 +180,80 @@ std::string upper(const std::string &s) {
 	return out;
 }
 
+// ---- Dictionary (autocorrect, suggestions) ----------------------------------------------------
+
+Utils::Spell::Dictionary dictionary;
+// 0 not loaded, 1 loading, 2 ready, 3 unavailable.
+std::atomic<int> dictionaryState{0};
+const std::string USER_WORDS = std::string(CONFIG_DIR_PATH) + "/dictionary.txt";
+
+void loadDictionary(void *) {
+	std::vector<char> raw = Utils::File::readFile("romfs:/dict/en.txt");
+	bool ok = !raw.empty() && dictionary.loadFromText(std::string(raw.data()));
+	std::vector<char> mine = Utils::File::readFile(USER_WORDS);
+	if (ok && !mine.empty()) {
+		std::string list(mine.data());
+		size_t pos = 0;
+		while (pos < list.size()) {
+			size_t end = list.find('\n', pos);
+			if (end == std::string::npos) {
+				end = list.size();
+			}
+			std::string word = list.substr(pos, end - pos);
+			if (!word.empty() && word.back() == '\r') {
+				word.pop_back();
+			}
+			dictionary.addUserWord(word);
+			pos = end + 1;
+		}
+	}
+	dictionaryState.store(ok ? 2 : 3);
+	Utils::requestRedraw();
+}
+
+void ensureDictionary() {
+	int expected = 0;
+	if (dictionaryState.compare_exchange_strong(expected, 1)) {
+		s32 priority = 0x30;
+		svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+		if (!threadCreate(loadDictionary, nullptr, 16 * 1024, std::min(0x3F, (int)priority + 1), -2, true)) {
+			dictionaryState.store(3);
+		}
+	}
+}
+
+// A word the user kept as typed: never corrected again, here or after a restart.
+void rememberWord(const std::string &word) {
+	std::string lower = Utils::Spell::toLower(word);
+	if (lower.empty() || dictionary.contains(lower)) {
+		return;
+	}
+	dictionary.addUserWord(lower);
+	if (FILE *f = fopen(USER_WORDS.c_str(), "a")) {
+		fprintf(f, "%s\n", lower.c_str());
+		fclose(f);
+	}
+}
+
+bool wordChar(char c) {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'' || ((unsigned char)c & 0x80);
+}
+
+const float STRIP_H = 26.0f;
+
 class TouchKeyboard {
   public:
 	explicit TouchKeyboard(const KeyboardOptions &o) : opt(o) {
 		numeric = opt.mode == KeyboardOptions::Mode::NUMBER || opt.mode == KeyboardOptions::Mode::PHONE;
 		text = opt.mode == KeyboardOptions::Mode::PASSWORD ? "" : opt.initialText;
 		cursor = text.size();
+		const Config &cfg = Config::getInstance();
+		autocorrect = cfg.isAutocorrectEnabled();
+		grammar = cfg.isGrammarFixEnabled();
+		smart = opt.mode == KeyboardOptions::Mode::TEXT && (autocorrect || grammar);
+		if (smart) {
+			ensureDictionary();
+		}
 		setLayer(numeric ? Layer::NUMPAD : Layer::LETTERS);
 	}
 
@@ -197,6 +268,12 @@ class TouchKeyboard {
 			int outcome = handleInput();
 			if (outcome != 0) {
 				result.confirmed = outcome > 0;
+				if (result.confirmed && smart) {
+					finishWord();
+					if (grammar) {
+						text = Utils::Spell::tidyMessage(text);
+					}
+				}
 				result.text = text;
 				return result;
 			}
@@ -220,10 +297,200 @@ class TouchKeyboard {
 	u64 heldSince = 0, lastRepeat = 0;
 	std::unordered_map<std::string, float> widths;
 
+	// Autocorrect and grammar fixes, applied as each word ends.
+	bool smart = false, autocorrect = false, grammar = false;
+	struct Fix {
+		bool valid = false;
+		size_t start = 0, length = 0, boundary = 0;
+		std::string original;
+		std::string typed;
+		bool corrected = false;
+	} lastFix;
+	struct Suggestion {
+		std::string text;
+		bool keepTyped = false;
+		bool willApply = false;
+	};
+	std::vector<Suggestion> suggestions;
+	std::string suggestionKey;
+
+	size_t wordStart() const {
+		size_t start = cursor;
+		while (start > 0 && wordChar(text[start - 1])) {
+			start--;
+		}
+		return start;
+	}
+
+	// The word before the cursor just ended: correct it, fix its grammar, and remember how to undo.
+	bool finishWord() {
+		lastFix.valid = false;
+		if (!smart) {
+			return false;
+		}
+		size_t start = wordStart();
+		if (start == cursor) {
+			return false;
+		}
+		const std::string word = text.substr(start, cursor - start);
+		const std::string before = text.substr(0, start);
+		// Mentions, channels, emoji, commands and links are left alone.
+		size_t tokenStart = before.find_last_of(" \n");
+		tokenStart = tokenStart == std::string::npos ? 0 : tokenStart + 1;
+		const std::string token = text.substr(tokenStart, cursor - tokenStart);
+		const char pre = start > 0 ? text[start - 1] : ' ';
+		bool special = strchr("@#:/<\\`*_~|", pre) != nullptr || token.find("://") != std::string::npos ||
+		               token.find("www.") != std::string::npos;
+		// Inside a code block or inline code.
+		size_t ticks = 0;
+		for (char c : before) {
+			ticks += c == '`';
+		}
+		special = special || (ticks % 2 == 1);
+
+		std::string replacement = word;
+		bool corrected = false;
+		if (!special && autocorrect && dictionaryState.load() == 2 && Utils::Spell::isPlainWord(word)) {
+			bool allCaps = word.size() > 1;
+			for (char c : word) {
+				allCaps = allCaps && !(c >= 'a' && c <= 'z');
+			}
+			std::string fixedStart = Utils::Spell::fixWord("x", before, true);
+			bool sentenceStart = fixedStart == "X";
+			bool properNoun = word[0] >= 'A' && word[0] <= 'Z' && !sentenceStart;
+			if (!allCaps && !properNoun) {
+				std::string c = dictionary.correction(word);
+				if (!c.empty()) {
+					replacement = c;
+					corrected = true;
+				}
+			}
+		}
+		if (!special && grammar) {
+			replacement = Utils::Spell::fixWord(replacement, before, true);
+		}
+
+		// The word before: "a apple" -> "an apple", and a doubled "the the".
+		size_t prevEnd = start;
+		while (prevEnd > 0 && text[prevEnd - 1] == ' ') {
+			prevEnd--;
+		}
+		size_t prevStart = prevEnd;
+		while (prevStart > 0 && wordChar(text[prevStart - 1])) {
+			prevStart--;
+		}
+		std::string article;
+		bool drop = false;
+		if (!special && grammar && prevStart < prevEnd && prevEnd < start) {
+			std::string prev = text.substr(prevStart, prevEnd - prevStart);
+			article = Utils::Spell::articleFor(prev, replacement);
+			static const char *doubles[] = {"the", "a", "an", "to", "and", "of", "is", "in", "it", "for", "on", "with", "i"};
+			std::string pl = Utils::Spell::toLower(prev), rl = Utils::Spell::toLower(replacement);
+			for (const char *d : doubles) {
+				drop = drop || (pl == d && rl == d);
+			}
+		}
+		if (replacement == word && article.empty() && !drop) {
+			return false;
+		}
+		size_t from = start;
+		std::string newText = replacement;
+		if (drop) {
+			from = prevEnd;
+			newText.clear();
+		} else if (!article.empty()) {
+			from = prevStart;
+			newText = article + text.substr(prevEnd, start - prevEnd) + replacement;
+		}
+		lastFix.original = text.substr(from, cursor - from);
+		text.replace(from, cursor - from, newText);
+		cursor = from + newText.size();
+		lastFix.valid = true;
+		lastFix.start = from;
+		lastFix.length = newText.size();
+		lastFix.boundary = 0;
+		lastFix.typed = word;
+		lastFix.corrected = corrected;
+		return true;
+	}
+
+	// Ends the current word with a space or punctuation, fixing it first.
+	void endWordWith(const std::string &boundary) {
+		bool fixed = finishWord();
+		insert(boundary);
+		if (fixed) {
+			lastFix.boundary = boundary.size();
+		}
+	}
+
+	// Delete straight after a correction puts back what was typed, and keeps it from then on.
+	void deleteKey() {
+		if (lastFix.valid && cursor == lastFix.start + lastFix.length + lastFix.boundary) {
+			text.replace(lastFix.start, lastFix.length + lastFix.boundary, lastFix.original);
+			cursor = lastFix.start + lastFix.original.size();
+			if (lastFix.corrected) {
+				rememberWord(lastFix.typed);
+			}
+			lastFix.valid = false;
+			return;
+		}
+		lastFix.valid = false;
+		backspace();
+	}
+
+	void updateSuggestions() {
+		int state = dictionaryState.load();
+		std::string key = std::to_string(state) + ":" + std::to_string(cursor) + ":" + text;
+		if (!smart || key == suggestionKey) {
+			return;
+		}
+		suggestionKey = key;
+		suggestions.clear();
+		if (state != 2) {
+			return;
+		}
+		size_t start = wordStart();
+		if (start == cursor) {
+			return;
+		}
+		std::string word = text.substr(start, cursor - start);
+		if (!Utils::Spell::isPlainWord(word)) {
+			return;
+		}
+		if (dictionary.contains(word)) {
+			suggestions.push_back({word, true, false});
+			for (const auto &c : dictionary.completions(word, 2)) {
+				suggestions.push_back({c, false, false});
+			}
+		} else {
+			std::string pick = autocorrect ? dictionary.correction(word) : "";
+			suggestions.push_back({word, true, false});
+			for (const auto &c : dictionary.corrections(word, 2)) {
+				suggestions.push_back({c, false, c == pick});
+			}
+			if (suggestions.size() < 3) {
+				for (const auto &c : dictionary.completions(word, 3 - suggestions.size())) {
+					suggestions.push_back({c, false, false});
+				}
+			}
+		}
+	}
+
+	void pickSuggestion(const Suggestion &sug) {
+		size_t start = wordStart();
+		if (sug.keepTyped) {
+			rememberWord(text.substr(start, cursor - start));
+		}
+		text.replace(start, cursor - start, sug.text);
+		cursor = start + sug.text.size();
+		lastFix.valid = false;
+		insert(" ");
+	}
+
 	void setLayer(Layer l) {
 		layer = l;
 		rows = buildLayer(l, opt);
-		placeKeys(rows);
+		placeKeys(rows, HEADER_H + (smart ? STRIP_H : 0.0f) + 6.0f);
 		selRow = std::min(selRow, (int)rows.size() - 1);
 		selCol = std::min(selCol, (int)rows[selRow].size() - 1);
 	}
@@ -252,17 +519,22 @@ class TouchKeyboard {
 		switch (k.act) {
 		case Act::CHAR: {
 			std::string s = (layer == Layer::LETTERS && shift) ? upper(k.label) : k.label;
-			insert(s);
+			if (smart && s.size() == 1 && strchr(",.!?;:", s[0])) {
+				endWordWith(s);
+			} else {
+				lastFix.valid = false;
+				insert(s);
+			}
 			if (shift == 1) {
 				shift = 0;
 			}
 			break;
 		}
 		case Act::SPACE:
-			insert(" ");
+			endWordWith(" ");
 			break;
 		case Act::BACKSPACE:
-			backspace();
+			deleteKey();
 			break;
 		case Act::SHIFT: {
 			u64 now = osGetTime();
@@ -287,7 +559,7 @@ class TouchKeyboard {
 			break;
 		case Act::ENTER:
 			if (opt.multiline) {
-				insert("\n");
+				endWordWith("\n");
 			} else {
 				return 1;
 			}
@@ -318,6 +590,14 @@ class TouchKeyboard {
 			}
 			if (hit(t.px, t.py, 236, 0, 84, HEADER_H)) {
 				return 1;
+			}
+			if (smart && t.py >= HEADER_H && t.py < HEADER_H + STRIP_H) {
+				updateSuggestions();
+				int cell = std::min(2, (int)(t.px / (320.0f / 3.0f)));
+				if (cell < (int)suggestions.size()) {
+					pickSuggestion(suggestions[cell]);
+				}
+				return 0;
 			}
 			touchRow = touchCol = -1;
 			for (int r = 0; r < (int)rows.size(); r++) {
@@ -352,7 +632,7 @@ class TouchKeyboard {
 		// Buttons.
 		if (down & KEY_B) {
 			heldSince = lastRepeat = now;
-			backspace();
+			deleteKey();
 		} else if ((held & KEY_B) && now - heldSince > 450 && now - lastRepeat > 60) {
 			lastRepeat = now;
 			backspace();
@@ -364,6 +644,9 @@ class TouchKeyboard {
 			setLayer(layer == Layer::LETTERS ? Layer::SYMBOLS : Layer::LETTERS);
 		}
 		if (opt.mode != KeyboardOptions::Mode::PASSWORD) {
+			if (down & (KEY_L | KEY_R)) {
+				lastFix.valid = false;
+			}
 			if (down & KEY_L) {
 				cursor = prevBoundary(text, cursor);
 			}
@@ -548,6 +831,33 @@ class TouchKeyboard {
 		}
 	}
 
+	void drawStrip() {
+		updateSuggestions();
+		const float y = HEADER_H + 1.0f, h = STRIP_H - 2.0f, cellW = 320.0f / 3.0f;
+		C2D_DrawRectSolid(0, y + h, 0.3f, 320, 1, ScreenManager::colorSeparator());
+		if (dictionaryState.load() == 1) {
+			drawCenteredText(y + 5, 0.4f, 0.4f, 0.4f, ScreenManager::colorTextMuted(), TR("keyboard.loading_words"), 320.0f);
+			return;
+		}
+		for (size_t i = 0; i < suggestions.size() && i < 3; i++) {
+			const Suggestion &sug = suggestions[i];
+			float x = i * cellW;
+			if (i > 0) {
+				C2D_DrawRectSolid(x, y + 5, 0.3f, 1, h - 10, ScreenManager::colorSeparator());
+			}
+			if (sug.willApply) {
+				drawRoundedRect(x + 4, y + 2, 0.31f, cellW - 8, h - 4, 7, ScreenManager::colorBackgroundLight());
+			}
+			std::string label = sug.keepTyped ? "\"" + sug.text + "\"" : sug.text;
+			float scale = 0.48f;
+			label = getTruncatedText(label, cellW - 10, scale, scale);
+			float w = measureText(label, scale, scale);
+			u32 color = sug.willApply ? ScreenManager::colorAccent()
+			                          : (sug.keepTyped ? ScreenManager::colorTextMuted() : ScreenManager::colorText());
+			drawText(x + (cellW - w) / 2, y + 5, 0.4f, scale, scale, color, label);
+		}
+	}
+
 	void drawBottom() {
 		const u32 bg = ScreenManager::colorBackgroundDark();
 		const u32 keyBg = ScreenManager::colorBackgroundLight();
@@ -566,6 +876,10 @@ class TouchKeyboard {
 		         getTruncatedText(ok, 70, 0.42f, 0.42f));
 		if (shift == 2) {
 			drawCenteredText(9, 0.4f, 0.38f, 0.38f, accent, TR("keyboard.caps"), 320.0f);
+		}
+
+		if (smart) {
+			drawStrip();
 		}
 
 		for (int r = 0; r < (int)rows.size(); r++) {
