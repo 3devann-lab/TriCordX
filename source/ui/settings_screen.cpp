@@ -240,6 +240,10 @@ void SettingsScreen::onEnter() {
 	Config &cfg = Config::getInstance();
 	allItems.push_back(makeToggle("system_keyboard", cfg.isSystemKeyboardEnabled(),
 	                              [](bool on) { Config::getInstance().setSystemKeyboardEnabled(on); }));
+	allItems.push_back(makeToggle("autocorrect", cfg.isAutocorrectEnabled(),
+	                              [](bool on) { Config::getInstance().setAutocorrectEnabled(on); }));
+	allItems.push_back(makeToggle("grammar_fix", cfg.isGrammarFixEnabled(),
+	                              [](bool on) { Config::getInstance().setGrammarFixEnabled(on); }));
 	allItems.push_back(makeToggle("notify_led", cfg.isNotifyLedEnabled(),
 	                              [](bool on) { Config::getInstance().setNotifyLedEnabled(on); }));
 	allItems.push_back(makeToggle("home_notifications", cfg.isHomeNotificationsEnabled(),

@@ -673,5 +673,10 @@
     "keyboard.move": "Move cursor",
     "settings.system_keyboard": "Use 3DS System Keyboard",
     "settings.desc.system_keyboard": "Type with the 3DS's own keyboard (with word suggestions) instead of TriCord's keyboard.",
-    "settings.search_hint": "Search settings"
+    "settings.search_hint": "Search settings",
+    "keyboard.loading_words": "Loading word list...",
+    "settings.autocorrect": "Autocorrect",
+    "settings.desc.autocorrect": "Fixes typos when you press space, using a built-in English dictionary (works offline). Press delete right after a correction to undo it; TriCord then remembers that word.",
+    "settings.grammar_fix": "Grammar Fixes",
+    "settings.desc.grammar_fix": "Fixes i/im/dont-style words, \"a\"/\"an\", doubled words and spacing, and capitalises sentences, as you type."
 }
